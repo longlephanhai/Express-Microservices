@@ -1,13 +1,28 @@
 import express, { Request, Response } from "express";
-import "../share/component/env";
 import cors from "cors";
 import axios, { AxiosResponse } from "axios";
+import {
+    getCorsOrigins,
+    getInternalServiceSecret,
+    getJwtSecret,
+    isProduction,
+} from "../share/component/env";
+import { registerGracefulShutdown } from "../share/component/microservice";
+import {
+    createRateLimiter,
+    requestIdMiddleware,
+    securityHeadersMiddleware,
+} from "../share/component/security";
 import { setupSwagger } from "../docs/swagger";
-
 import { authMiddleware } from "../share/middleware/auth";
 
+// Fail-fast on startup if required production secrets are missing
+const INTERNAL_SECRET = getInternalServiceSecret();
+getJwtSecret();
+
 const app = express();
-const PORT = process.env.GATEWAY_PORT || 3000;
+const PORT = process.env.GATEWAY_PORT || process.env.PORT || 3000;
+const UPSTREAM_TIMEOUT_MS = parseInt(process.env.UPSTREAM_TIMEOUT_MS || "10000", 10);
 
 const BRAND_SERVICE_URL = process.env.BRAND_SERVICE_URL || "http://localhost:3001";
 const CATEGORY_SERVICE_URL = process.env.CATEGORY_SERVICE_URL || "http://localhost:3002";
@@ -16,23 +31,82 @@ const USER_SERVICE_URL = process.env.USER_SERVICE_URL || "http://localhost:3004"
 const CART_SERVICE_URL = process.env.CART_SERVICE_URL || "http://localhost:3005";
 const ORDER_SERVICE_URL = process.env.ORDER_SERVICE_URL || "http://localhost:3006";
 
-app.use(cors());
-app.use(express.json());
+app.set("trust proxy", 1);
+app.disable("x-powered-by");
 
-setupSwagger(app);
+app.use(securityHeadersMiddleware);
+app.use(requestIdMiddleware);
 
-app.get("/health", (req: Request, res: Response) => {
-    res.json({
-        service: "api-gateway",
-        status: "ok",
-        upstreams: {
-            brand: BRAND_SERVICE_URL,
-            category: CATEGORY_SERVICE_URL,
-            product: PRODUCT_SERVICE_URL,
-            user: USER_SERVICE_URL,
-            cart: CART_SERVICE_URL,
-            order: ORDER_SERVICE_URL
+const allowedOrigins = getCorsOrigins();
+app.use(
+    cors({
+        origin: (origin, callback) => {
+            if (!origin || allowedOrigins === "*") {
+                callback(null, true);
+                return;
+            }
+            if (allowedOrigins.includes(origin)) {
+                callback(null, true);
+                return;
+            }
+            callback(new Error("CORS: Origin not allowed"));
         },
+        credentials: true,
+    })
+);
+
+app.use(express.json({ limit: "1mb" }));
+
+const rateLimitMax = parseInt(process.env.GATEWAY_RATE_LIMIT_MAX || "120", 10);
+app.use(
+    "/v1",
+    createRateLimiter({
+        windowMs: 60_000,
+        max: Number.isNaN(rateLimitMax) ? 120 : rateLimitMax,
+    })
+);
+
+if (!isProduction() || process.env.ENABLE_SWAGGER === "true") {
+    setupSwagger(app);
+}
+
+app.get("/health", async (req: Request, res: Response) => {
+    const upstreams = {
+        brand: BRAND_SERVICE_URL,
+        category: CATEGORY_SERVICE_URL,
+        product: PRODUCT_SERVICE_URL,
+        user: USER_SERVICE_URL,
+        cart: CART_SERVICE_URL,
+        order: ORDER_SERVICE_URL,
+    };
+
+    if (req.query.deep !== "true") {
+        res.json({
+            service: "api-gateway",
+            status: "ok",
+            upstreams,
+        });
+        return;
+    }
+
+    const checks = await Promise.all(
+        Object.entries(upstreams).map(async ([name, url]) => {
+            try {
+                const resp = await axios.get(`${url}/health`, { timeout: 2500 });
+                return [name, resp.status >= 200 && resp.status < 300 ? "up" : "degraded"] as const;
+            } catch {
+                return [name, "down"] as const;
+            }
+        })
+    );
+
+    const upstreamStatus = Object.fromEntries(checks);
+    const allUp = Object.values(upstreamStatus).every((status) => status === "up");
+
+    res.status(allUp ? 200 : 503).json({
+        service: "api-gateway",
+        status: allUp ? "ok" : "degraded",
+        upstreams: upstreamStatus,
     });
 });
 
@@ -40,8 +114,18 @@ function createServiceProxy(targetBaseUrl: string) {
     return async (req: Request, res: Response) => {
         const targetUrl = `${targetBaseUrl}${req.originalUrl}`;
         const headers: Record<string, any> = { ...req.headers };
+
+        // Strip hop-by-hop and untrusted identity headers from external clients
         delete headers["host"];
         delete headers["content-length"];
+        delete headers["x-user-id"];
+        delete headers["x-user-role"];
+        delete headers["x-internal-service"];
+
+        headers["x-internal-service"] = INTERNAL_SECRET;
+        if (req.headers["x-request-id"]) {
+            headers["x-request-id"] = req.headers["x-request-id"];
+        }
 
         if (req.userId) {
             headers["x-user-id"] = req.userId;
@@ -54,6 +138,7 @@ function createServiceProxy(targetBaseUrl: string) {
                 url: targetUrl,
                 data: req.body,
                 headers,
+                timeout: Number.isNaN(UPSTREAM_TIMEOUT_MS) ? 10000 : UPSTREAM_TIMEOUT_MS,
                 validateStatus: () => true,
             });
 
@@ -66,11 +151,18 @@ function createServiceProxy(targetBaseUrl: string) {
 
             res.send(response.data);
         } catch (error: any) {
-            console.error(`[API Gateway] Error proxying to ${targetUrl}:`, error.message);
-            res.status(502).json({
-                message: `Bad Gateway: Unable to connect to upstream service at ${targetBaseUrl}`,
-                error: error.message,
-            });
+            console.error(
+                `[API Gateway] [${req.headers["x-request-id"]}] Proxy error for ${targetUrl}:`,
+                error.message
+            );
+            res.status(502).json(
+                isProduction()
+                    ? { message: "Bad Gateway: Upstream service unavailable" }
+                    : {
+                          message: `Bad Gateway: Unable to connect to upstream service at ${targetBaseUrl}`,
+                          error: error.message,
+                      }
+            );
         }
     };
 }
@@ -87,17 +179,15 @@ app.use("/v1/carts", authMiddleware, createServiceProxy(CART_SERVICE_URL));
 app.use("/v1/orders", authMiddleware, createServiceProxy(ORDER_SERVICE_URL));
 app.use("/v1/order-items", authMiddleware, createServiceProxy(ORDER_SERVICE_URL));
 
-app.get("/", (req: Request, res: Response) => {
-    res.send("API Gateway is running. Swagger Docs available at /api-docs");
+app.get("/", (_req: Request, res: Response) => {
+    res.json({ service: "api-gateway", status: "ok" });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
     console.log(`[API Gateway] Running at http://localhost:${PORT}`);
-    console.log(`[API Gateway] Swagger Docs: http://localhost:${PORT}/api-docs`);
-    console.log(`[API Gateway] Routes:`);
-    console.log(`  - /v1/brands      -> ${BRAND_SERVICE_URL}`);
-    console.log(`  - /v1/categories  -> ${CATEGORY_SERVICE_URL}`);
-    console.log(`  - /v1/products    -> ${PRODUCT_SERVICE_URL}`);
-    console.log(`  - /v1/auth        -> ${USER_SERVICE_URL}`);
-    console.log(`  - /v1/users       -> ${USER_SERVICE_URL}`);
+    if (!isProduction() || process.env.ENABLE_SWAGGER === "true") {
+        console.log(`[API Gateway] Swagger Docs: http://localhost:${PORT}/api-docs`);
+    }
 });
+
+registerGracefulShutdown("API Gateway", server);

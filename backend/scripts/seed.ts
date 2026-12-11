@@ -1,7 +1,7 @@
-import { config } from "dotenv";
-config();
+import "../src/share/component/env";
 
 import bcrypt from "bcryptjs";
+import { Sequelize } from "sequelize";
 import { createSequelize } from "../src/share/component/sequelize";
 import { init as initBrand, BrandPersistence } from "../src/modules/brand/infras/repository/sequelize/dto";
 import { init as initCategory, CategoryPersistence } from "../src/modules/category/infras/repository/dto";
@@ -11,37 +11,51 @@ import { init as initCart, CartPersistence } from "../src/modules/cart/infras/re
 import { init as initOrder, OrderPersistence, OrderItemPersistence } from "../src/modules/orders/infras/repository/sequelize/dto";
 
 async function seed() {
-    const dbName = process.env.DB_NAME || "demo";
-    const db = createSequelize(dbName);
+    if (process.env.NODE_ENV === "production" && !process.argv.includes("--force-prod")) {
+        console.error(
+            "[Seed] Refusing to truncate and seed databases in NODE_ENV=production. Pass --force-prod only if intentional."
+        );
+        process.exit(1);
+    }
+
+    const singleDbMode = process.argv.includes("--single-db") || process.env.SINGLE_DB === "true";
+    const resolveDbName = (envKey: string, defaultDb: string) =>
+        singleDbMode ? process.env.DB_NAME || "demo" : process.env[envKey] || defaultDb;
+
+    const brandDb = createSequelize(resolveDbName("DB_BRAND_NAME", "brand_db"));
+    const categoryDb = createSequelize(resolveDbName("DB_CATEGORY_NAME", "category_db"));
+    const productDb = createSequelize(resolveDbName("DB_PRODUCT_NAME", "product_db"));
+    const userDb = createSequelize(resolveDbName("DB_USER_NAME", "user_db"));
+    const cartDb = createSequelize(resolveDbName("DB_CART_NAME", "cart_db"));
+    const orderDb = createSequelize(resolveDbName("DB_ORDER_NAME", "order_db"));
+    const dbs: Sequelize[] = [brandDb, categoryDb, productDb, userDb, cartDb, orderDb];
 
     try {
-        console.log(`[Seed] Connecting to database ${dbName}...`);
-        await db.authenticate();
-        console.log("[Seed] Database connected successfully.");
+        console.log(`[Seed] Connecting to databases (singleDb=${singleDbMode})...`);
+        await Promise.all(dbs.map((conn) => conn.authenticate()));
+        console.log("[Seed] All databases connected successfully.");
 
-        // Init models
-        initBrand(db);
-        initCategory(db);
-        initProduct(db);
-        initUser(db);
-        initCart(db);
-        initOrder(db);
-
+        // Init models on their respective per-service databases
+        initBrand(brandDb);
+        initCategory(categoryDb);
+        initProduct(productDb);
+        initUser(userDb);
+        initCart(cartDb);
+        initOrder(orderDb);
 
         // Sync tables if not exist
-        await db.sync();
+        await Promise.all(dbs.map((conn) => conn.sync()));
 
         console.log("[Seed] Cleaning existing mock data...");
-        // Disable foreign key checks if any
-        await db.query("SET FOREIGN_KEY_CHECKS = 0;");
+        await orderDb.query("SET FOREIGN_KEY_CHECKS = 0;");
         await OrderItemPersistence.destroy({ where: {}, truncate: true });
         await OrderPersistence.destroy({ where: {}, truncate: true });
+        await orderDb.query("SET FOREIGN_KEY_CHECKS = 1;");
         await CartPersistence.destroy({ where: {}, truncate: true });
         await ProductPersistence.destroy({ where: {}, truncate: true });
         await CategoryPersistence.destroy({ where: {}, truncate: true });
         await BrandPersistence.destroy({ where: {}, truncate: true });
         await UserPersistence.destroy({ where: {}, truncate: true });
-        await db.query("SET FOREIGN_KEY_CHECKS = 1;");
 
         // 1. Seed Users (1 Admin, 1 User)
         console.log("[Seed] Seeding users...");
@@ -437,11 +451,11 @@ async function seed() {
         console.log("2. User:  user@example.com  | Password: Password123@ (Role: user)");
         console.log("=======================================================\n");
 
-        await db.close();
+        await Promise.all(dbs.map((conn) => conn.close()));
         process.exit(0);
     } catch (error) {
         console.error("Database seeding failed:", error);
-        await db.close();
+        await Promise.allSettled(dbs.map((conn) => conn.close()));
         process.exit(1);
     }
 }

@@ -5,7 +5,8 @@ import { Gender, Role, Status, User } from "../model";
 import { UserLoginDTO, UserRegistrationDTO, UserCondDTO, UserUpdateDTO, UserRegistrationDTOSchema, UserLoginDTOSchema } from "../model/dto";
 import bcrypt from "bcryptjs";
 import { ErrInvalidEmailAndPassword, ErrUserInactivated } from "../model/error";
-import jwt, { Secret, SignOptions } from "jsonwebtoken";
+import jwt, { SignOptions } from "jsonwebtoken";
+import { getJwtSecret } from "../../../share/component/env";
 export class UserUseCase implements IUserUseCase {
 
     constructor(
@@ -31,8 +32,8 @@ export class UserUseCase implements IUserUseCase {
         }
 
         const role = user.role === Role.ADMIN ? Role.ADMIN : Role.USER;
-        const jwtSecret = process.env.JWT_SECRET!;
-        const expiresIn = process.env.EXPIRATION_TIME as SignOptions['expiresIn'];
+        const jwtSecret = getJwtSecret();
+        const expiresIn = (process.env.EXPIRATION_TIME || "1h") as SignOptions["expiresIn"];
 
         const token = jwt.sign(
             {

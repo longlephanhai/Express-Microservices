@@ -1,0 +1,204 @@
+x-service-common: &service-common
+  restart: unless-stopped
+  networks:
+    - microservices-net
+  env_file:
+    - path: .env
+      required: false
+
+x-db-env: &db-env
+  NODE_ENV: ${NODE_ENV:-production}
+  DB_HOST: ${DB_HOST:-mysql}
+  DB_PORT: ${DB_PORT:-3306}
+  DB_USERNAME: ${DB_USERNAME:-root}
+  DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set}
+  DB_TYPE: mysql
+  DB_SSL: ${DB_SSL:-false}
+  JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+  INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET must be set}
+
+services:
+  # Optional local MySQL for offline dev:
+  #   docker compose -f deploy/docker/docker-compose.yml --profile local-db up -d --build
+  mysql:
+    image: mysql:8.0
+    profiles: ["local-db"]
+    container_name: local-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-local_dev_password}
+      MYSQL_DATABASE: ${DB_NAME:-demo}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../scripts/init-databases.sql:/docker-entrypoint-initdb.d/01-init-databases.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DB_PASSWORD:-local_dev_password}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - microservices-net
+
+  brand-service:
+    <<: *service-common
+    build:
+      context: ../../backend
+      dockerfile: ../deploy/docker/Dockerfile.service
+      args:
+        SERVICE_PORT: 3001
+        ENTRYPOINT: dist/modules/brand/server.js
+    container_name: brand-service
+    environment:
+      <<: *db-env
+      BRAND_PORT: 3001
+      PORT: 3001
+      DB_NAME: ${DB_BRAND_NAME:-brand_db}
+      DB_BRAND_NAME: ${DB_BRAND_NAME:-brand_db}
+    ports:
+      - "3001:3001"
+
+  category-service:
+    <<: *service-common
+    build:
+      context: ../../backend
+      dockerfile: ../deploy/docker/Dockerfile.service
+      args:
+        SERVICE_PORT: 3002
+        ENTRYPOINT: dist/modules/category/server.js
+    container_name: category-service
+    environment:
+      <<: *db-env
+      CATEGORY_PORT: 3002
+      PORT: 3002
+      DB_NAME: ${DB_CATEGORY_NAME:-category_db}
+      DB_CATEGORY_NAME: ${DB_CATEGORY_NAME:-category_db}
+    ports:
+      - "3002:3002"
+
+  product-service:
+    <<: *service-common
+    build:
+      context: ../../backend
+      dockerfile: ../deploy/docker/Dockerfile.service
+      args:
+        SERVICE_PORT: 3003
+        ENTRYPOINT: dist/modules/product/server.js
+    container_name: product-service
+    environment:
+      <<: *db-env
+      PRODUCT_PORT: 3003
+      PORT: 3003
+      DB_NAME: ${DB_PRODUCT_NAME:-product_db}
+      DB_PRODUCT_NAME: ${DB_PRODUCT_NAME:-product_db}
+      BRAND_SERVICE_URL: http://brand-service:3001
+      CATEGORY_SERVICE_URL: http://category-service:3002
+    ports:
+      - "3003:3003"
+    depends_on:
+      brand-service:
+        condition: service_healthy
+      category-service:
+        condition: service_healthy
+
+  user-service:
+    <<: *service-common
+    build:
+      context: ../../backend
+      dockerfile: ../deploy/docker/Dockerfile.service
+      args:
+        SERVICE_PORT: 3004
+        ENTRYPOINT: dist/modules/user/server.js
+    container_name: user-service
+    environment:
+      <<: *db-env
+      USER_PORT: 3004
+      PORT: 3004
+      DB_NAME: ${DB_USER_NAME:-user_db}
+      DB_USER_NAME: ${DB_USER_NAME:-user_db}
+      EXPIRATION_TIME: ${EXPIRATION_TIME:-1h}
+    ports:
+      - "3004:3004"
+
+  cart-service:
+    <<: *service-common
+    build:
+      context: ../../backend
+      dockerfile: ../deploy/docker/Dockerfile.service
+      args:
+        SERVICE_PORT: 3005
+        ENTRYPOINT: dist/modules/cart/server.js
+    container_name: cart-service
+    environment:
+      <<: *db-env
+      CART_PORT: 3005
+      PORT: 3005
+      DB_NAME: ${DB_CART_NAME:-cart_db}
+      DB_CART_NAME: ${DB_CART_NAME:-cart_db}
+    ports:
+      - "3005:3005"
+
+  order-service:
+    <<: *service-common
+    build:
+      context: ../../backend
+      dockerfile: ../deploy/docker/Dockerfile.service
+      args:
+        SERVICE_PORT: 3006
+        ENTRYPOINT: dist/modules/orders/server.js
+    container_name: order-service
+    environment:
+      <<: *db-env
+      ORDER_PORT: 3006
+      PORT: 3006
+      DB_NAME: ${DB_ORDER_NAME:-order_db}
+      DB_ORDER_NAME: ${DB_ORDER_NAME:-order_db}
+    ports:
+      - "3006:3006"
+
+  api-gateway:
+    <<: *service-common
+    build:
+      context: ../../backend
+      dockerfile: ../deploy/docker/Dockerfile.service
+      args:
+        SERVICE_PORT: 3000
+        ENTRYPOINT: dist/gateway/index.js
+    container_name: api-gateway
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      GATEWAY_PORT: 3000
+      PORT: 3000
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set}
+      INTERNAL_SERVICE_SECRET: ${INTERNAL_SERVICE_SECRET:?INTERNAL_SERVICE_SECRET must be set}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:4000,http://localhost:5173}
+      BRAND_SERVICE_URL: http://brand-service:3001
+      CATEGORY_SERVICE_URL: http://category-service:3002
+      PRODUCT_SERVICE_URL: http://product-service:3003
+      USER_SERVICE_URL: http://user-service:3004
+      CART_SERVICE_URL: http://cart-service:3005
+      ORDER_SERVICE_URL: http://order-service:3006
+    ports:
+      - "3000:3000"
+    depends_on:
+      brand-service:
+        condition: service_healthy
+      category-service:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      user-service:
+        condition: service_healthy
+      cart-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+
+networks:
+  microservices-net:
+    driver: bridge
+
+volumes:
+  mysql-data:
+

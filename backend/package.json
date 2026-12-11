@@ -41,6 +41,7 @@
     "dev:all": "node scripts/dev-all.js",
     "dev:microservices": "node scripts/dev-all.js",
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "build:watch": "tsc -w",
     "clean": "rm -rf dist",
     "start": "cross-env NODE_ENV=production node dist/index.js",

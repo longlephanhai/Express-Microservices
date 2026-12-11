@@ -1,9 +1,11 @@
+import crypto from "crypto";
 import { Request, Response, NextFunction } from "express";
 import jwt, { JwtPayload } from "jsonwebtoken";
+import { getInternalServiceSecret, getJwtSecret } from "../component/env";
 
 export interface Requester {
-    sub: string; 
-    role: string; 
+    sub: string;
+    role: string;
     [key: string]: any;
 }
 
@@ -17,22 +19,46 @@ declare global {
     }
 }
 
+function safeEqual(a: string, b: string): boolean {
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    if (bufA.length !== bufB.length) {
+        return false;
+    }
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
 export const authMiddleware = (req: Request, res: Response, next: NextFunction): void => {
-    // If request has forwarded identity from trusted API Gateway
-    const forwardedUserId = req.headers["x-user-id"] as string;
-    const forwardedUserRole = (req.headers["x-user-role"] as string) || "user";
-    if (forwardedUserId) {
+    const internalHeader = req.headers["x-internal-service"];
+    const forwardedUserId = req.headers["x-user-id"];
+    const forwardedUserRole = req.headers["x-user-role"];
+
+    const hasValidInternalSecret =
+        typeof internalHeader === "string" &&
+        internalHeader.length > 0 &&
+        safeEqual(internalHeader, getInternalServiceSecret());
+
+    // Forwarded user identity is ONLY trusted when accompanied by a verified internal service secret
+    if (typeof forwardedUserId === "string" && forwardedUserId.length > 0) {
+        if (!hasValidInternalSecret) {
+            res.status(401).json({
+                message: "Unauthorized: Invalid internal service credentials",
+            });
+            return;
+        }
+
+        const role =
+            typeof forwardedUserRole === "string" && forwardedUserRole.length > 0
+                ? forwardedUserRole
+                : "user";
         req.userId = forwardedUserId;
-        req.userRole = forwardedUserRole;
-        req.requester = { sub: forwardedUserId, role: forwardedUserRole };
+        req.userRole = role;
+        req.requester = { sub: forwardedUserId, role };
         next();
         return;
     }
 
-    const internalSecret = process.env.INTERNAL_SERVICE_KEY || process.env.JWT_SECRET || "just_jwt_secret_key";
-    const internalHeader = req.headers["x-internal-service"];
-
-    if (internalHeader && internalHeader === internalSecret) {
+    if (hasValidInternalSecret) {
         req.userId = "internal-system";
         req.userRole = "admin";
         req.requester = {
@@ -68,24 +94,19 @@ export const authMiddleware = (req: Request, res: Response, next: NextFunction):
         return;
     }
 
-    const jwtSecret = process.env.JWT_SECRET || "just_jwt_secret_key";
-
     try {
-        const decoded = jwt.verify(token, jwtSecret) as JwtPayload;
+        const decoded = jwt.verify(token, getJwtSecret()) as JwtPayload;
 
         const sub = decoded.sub as string;
         const role = (decoded.role || "user") as string;
 
         req.userId = sub;
         req.userRole = role;
-
-        const requester: Requester = {
+        req.requester = {
             sub,
             role,
             ...decoded,
         };
-
-        req.requester = requester;
 
         next();
     } catch (error: any) {
@@ -124,4 +145,3 @@ export const requireRoles = (...roles: string[]) => {
         next();
     };
 };
-

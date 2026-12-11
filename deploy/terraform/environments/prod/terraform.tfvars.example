@@ -1,0 +1,46 @@
+project_name = "express-microservices"
+aws_region   = "ap-southeast-1"
+
+# RDS (Production HA: Multi-AZ failover + encryption + automated backups)
+db_name                    = "demo"
+db_username                = "dbadmin"
+db_instance_class          = "db.t3.small"
+db_multi_az                = true
+db_backup_retention_period = 7
+db_deletion_protection     = true
+db_skip_final_snapshot     = false
+
+# Replace with Render Singapore Static Outbound IPs
+allowed_cidr_blocks = ["1.2.3.4/32"]
+
+# Render (HA + Autoscaling)
+enable_render            = true
+render_region            = "singapore"
+render_plan              = "standard"
+container_registry_base  = "ghcr.io/your-github-user/express-microservices"
+image_tag                = "master"
+num_instances            = 2
+enable_autoscaling       = true
+autoscale_min_instances  = 2
+autoscale_max_instances  = 5
+autoscale_cpu_percent    = 70
+autoscale_memory_percent = 80
+
+# Route 53 + Custom Domains
+enable_route53  = true
+domain_name     = "yourdomain.com"
+api_subdomain   = "api"
+admin_subdomain = "admin"
+cors_origins    = "https://yourdomain.com,https://www.yourdomain.com,https://admin.yourdomain.com"
+
+# Monitoring & Alerts
+enable_monitoring = true
+alert_email       = "devops-alerts@yourdomain.com"
+
+# Export secrets before running:
+# export TF_VAR_db_password="..."
+# export TF_VAR_jwt_secret="..."
+# export TF_VAR_internal_service_secret="..."
+# export RENDER_API_KEY="..."
+# export RENDER_OWNER_ID="..."
+

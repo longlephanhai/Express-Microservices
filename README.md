@@ -22,40 +22,29 @@ Dự án Express Microservices được đóng gói bằng Docker và hỗ trợ
 ## 📁 Cấu trúc Thư mục
 
 ```text
-├── docker/                  # Dockerfiles cho từng microservice
-│   ├── Dockerfile.gateway
-│   ├── Dockerfile.brand
-│   ├── Dockerfile.category
-│   ├── Dockerfile.product
-│   ├── Dockerfile.user
-│   ├── Dockerfile.cart
-│   └── Dockerfile.order
-├── terraform/               # Mã nguồn Terraform triển khai RDS & Render
-│   ├── main.tf
-│   ├── variables.tf
-│   ├── rds.tf
-│   ├── render.tf
-│   ├── outputs.tf
-│   ├── terraform.tfvars.example
-│   └── README.md
-├── docker-compose.yml       # Docker Compose cho các microservice (kết nối RDS)
-├── .env.example
-└── .env
+├── .github/workflows/       # GitHub Actions CI/CD (build, scan, deploy)
+├── deploy/
+│   ├── docker/              # Dockerfile.service tái sử dụng & docker-compose.yml
+│   ├── terraform/           # IaC cho AWS RDS Multi-AZ, Render, Route 53 & CloudWatch
+│   └── scripts/             # init-databases.sql & helper scripts
+├── backend/                 # Mã nguồn API Gateway & 6 Microservices
+├── frontend/                # Next.js Storefront
+└── admin/                   # React Admin Portal
 ```
 
 ---
 
 ## ☁️ Triển khai Hạ tầng Đám mây với Terraform
 
-MySQL không còn chạy trong Docker container cục bộ mà được triển khai trên **AWS RDS MySQL** (Standard RDS, không dùng Aurora). Các microservices có thể được triển khai tự động lên **Render**.
+MySQL không còn chạy trong Docker container cục bộ mà được triển khai trên **AWS RDS MySQL** (Standard RDS Multi-AZ, không dùng Aurora). Các microservices được triển khai lên **Render** (`api-gateway` Web Service + 6 Private Services) và quản lý DNS qua **Route 53**.
 
-Chi tiết xem tại [terraform/README.md](file:///home/long/express-microservices/terraform/README.md).
+Chi tiết xem tại [deploy/terraform/README.md](file:///home/long/Express-Microservices/deploy/terraform/README.md) và [deploy/README.md](file:///home/long/Express-Microservices/deploy/README.md).
 
 Tóm tắt các bước:
 ```bash
-cd terraform
+cd deploy/terraform/environments/prod
 cp terraform.tfvars.example terraform.tfvars
-# Điền thông tin AWS credentials, DB password và Render API key vào terraform.tfvars
+# Điền cấu hình và export TF_VAR_* secrets
 terraform init
 terraform apply
 ```
@@ -65,38 +54,37 @@ terraform apply
 ## 🚀 Khởi chạy Microservices bằng Docker Compose (Local)
 
 ### 1. Cấu hình môi trường
-Đảm bảo đã có file `.env` với `DB_HOST` trỏ đến endpoint của AWS RDS MySQL:
 ```bash
-cp .env.example .env
-# Chỉnh sửa DB_HOST, DB_PASSWORD theo RDS vừa tạo
+cp deploy/docker/.env.example deploy/docker/.env
+# Chỉnh sửa DB_HOST (hoặc dùng --profile local-db), DB_PASSWORD, JWT_SECRET, INTERNAL_SERVICE_SECRET
 ```
 
 ### 2. Khởi động các microservices
 ```bash
-# Build và chạy ngầm (detached mode)
-docker compose up -d --build
+# Chạy kèm MySQL local (offline dev)
+docker compose -f deploy/docker/docker-compose.yml --profile local-db up -d --build
 
-# Hoặc chạy và xem logs trực tiếp
-docker compose up --build
+# Hoặc kết nối AWS RDS (bỏ MySQL local)
+docker compose -f deploy/docker/docker-compose.yml up -d --build
 ```
 
 ### 3. Kiểm tra trạng thái containers
 ```bash
-docker compose ps
+docker compose -f deploy/docker/docker-compose.yml ps
 ```
 
 ### 4. Xem logs của một service cụ thể
 ```bash
 # Xem log API Gateway
-docker compose logs -f api-gateway
+docker compose -f deploy/docker/docker-compose.yml logs -f api-gateway
 
 # Xem log Product Service
-docker compose logs -f product-service
+docker compose -f deploy/docker/docker-compose.yml logs -f product-service
 ```
 
 ### 5. Dừng hệ thống
 ```bash
-docker compose down
+docker compose -f deploy/docker/docker-compose.yml down
 ```
 
 ---

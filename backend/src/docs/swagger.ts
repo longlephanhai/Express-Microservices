@@ -13,8 +13,8 @@ export const swaggerDocument = {
   },
   servers: [
     {
-      url: "http://localhost:3000",
-      description: "Local Development Server",
+      url: process.env.API_GATEWAY_URL || "http://localhost:3000",
+      description: "API Gateway Server",
     },
   ],
   tags: [

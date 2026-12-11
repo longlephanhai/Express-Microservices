@@ -1,0 +1,29 @@
+project_name = "express-microservices"
+aws_region   = "ap-southeast-1"
+
+# RDS (Single-AZ cost-optimized for Staging)
+db_name           = "demo"
+db_username       = "dbadmin"
+db_instance_class = "db.t3.micro"
+
+# Replace with Render Singapore Static Outbound IPs
+allowed_cidr_blocks = ["1.2.3.4/32"]
+
+# Render
+enable_render           = true
+render_region           = "singapore"
+render_plan             = "starter"
+container_registry_base = "ghcr.io/your-github-user/express-microservices"
+image_tag               = "dev"
+
+# CORS & Alerts
+cors_origins = "https://staging.yourdomain.com,https://staging-admin.yourdomain.com"
+alert_email  = ""
+
+# Export secrets before running:
+# export TF_VAR_db_password="..."
+# export TF_VAR_jwt_secret="..."
+# export TF_VAR_internal_service_secret="..."
+# export RENDER_API_KEY="..."
+# export RENDER_OWNER_ID="..."
+

@@ -1,0 +1,30 @@
+# Dependencies & Build outputs
+node_modules/
+dist/
+.next/
+
+# Environment files
+.env
+.env.*
+!.env.example
+deploy/docker/.env
+
+# Terraform local state, cache & secret var files
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# OS & Logs
+.DS_Store
+*.log
+npm-debug.log*
+
