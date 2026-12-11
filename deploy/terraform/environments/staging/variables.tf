@@ -56,7 +56,7 @@ variable "render_region" {
 
 variable "render_plan" {
   type    = string
-  default = "starter"
+  default = "free"
 }
 
 variable "container_registry_base" {

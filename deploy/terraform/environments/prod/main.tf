@@ -155,14 +155,16 @@ module "route53" {
   source = "../../modules/route53"
   count  = var.enable_route53 && var.enable_render && var.domain_name != "" ? 1 : 0
 
-  project_name    = var.project_name
-  environment     = "prod"
-  domain_name     = var.domain_name
-  api_subdomain   = var.api_subdomain
-  admin_subdomain = var.admin_subdomain
-  api_gateway_url = module.render[0].api_gateway_url
-  vercel_root_ip  = var.vercel_root_ip
-  vercel_cname    = var.vercel_cname
+  project_name       = var.project_name
+  environment        = "prod"
+  domain_name        = var.domain_name
+  api_subdomain      = var.api_subdomain
+  admin_subdomain    = var.admin_subdomain
+  api_gateway_url    = module.render[0].api_gateway_url
+  vercel_root_ip     = var.vercel_root_ip
+  vercel_cname       = var.vercel_cname
+  vercel_www_cname   = var.vercel_www_cname
+  vercel_admin_cname = var.vercel_admin_cname
 }
 
 module "monitoring" {
@@ -177,6 +179,7 @@ module "monitoring" {
   project_name            = var.project_name
   environment             = "prod"
   rds_identifier          = module.rds.identifier
+  enable_route53_alarm    = var.enable_route53 && var.enable_render && var.domain_name != ""
   route53_health_check_id = var.enable_route53 && var.enable_render && var.domain_name != "" ? module.route53[0].health_check_id : ""
   alert_email             = var.alert_email
 }

@@ -10,7 +10,13 @@ terraform {
 }
 
 locals {
-  autoscaling_config = var.enable_autoscaling ? {
+  is_free_plan = var.render_plan == "free"
+  is_private   = var.use_private_services != null ? var.use_private_services : !local.is_free_plan
+
+  effective_num_instances = local.is_free_plan || var.enable_autoscaling ? null : var.num_instances
+  effective_shutdown      = local.is_free_plan ? null : 30
+
+  autoscaling_config = !local.is_free_plan && var.enable_autoscaling ? {
     enabled = true
     min     = var.autoscale_min_instances
     max     = var.autoscale_max_instances
@@ -29,117 +35,181 @@ locals {
   gateway_custom_domains = length(var.gateway_custom_domains) > 0 ? [
     for domain in var.gateway_custom_domains : { name = domain }
   ] : null
-}
 
-# Tier 1: Core Private Services (no internal service dependencies)
-resource "render_private_service" "core" {
-  for_each = var.core_services
-
-  name                       = "${var.environment}-${each.key}-service"
-  plan                       = var.render_plan
-  region                     = var.render_region
-  num_instances              = var.enable_autoscaling ? null : var.num_instances
-  max_shutdown_delay_seconds = 30
-  autoscaling                = local.autoscaling_config
-
-  runtime_source = {
-    image = {
-      image_url              = "${var.container_registry_base}/${each.key}-service"
-      tag                    = var.image_tag
-      registry_credential_id = var.registry_credential_id
-    }
+  core_env_vars = {
+    for k, svc in var.core_services : k => merge(
+      {
+        "NODE_ENV"                = { value = "production" }
+        "PORT"                    = { value = tostring(svc.port) }
+        (svc.port_env)            = { value = tostring(svc.port) }
+        "DB_HOST"                 = { value = var.db_host }
+        "DB_PORT"                 = { value = tostring(var.db_port) }
+        "DB_USERNAME"             = { value = "${k}_svc" }
+        "DB_PASSWORD"             = { value = var.db_password }
+        "DB_NAME"                 = { value = svc.db_name }
+        (svc.db_name_env)         = { value = svc.db_name }
+        "DB_TYPE"                 = { value = "mysql" }
+        "DB_SSL"                  = { value = "true" }
+        "JWT_SECRET"              = { value = var.jwt_secret }
+        "INTERNAL_SERVICE_SECRET" = { value = var.internal_service_secret }
+      },
+      { for ek, ev in svc.extra_env_vars : ek => { value = ev } }
+    )
   }
 
-  env_vars = merge(
-    {
-      "NODE_ENV"                = { value = "production" }
-      "PORT"                    = { value = tostring(each.value.port) }
-      (each.value.port_env)     = { value = tostring(each.value.port) }
-      "DB_HOST"                 = { value = var.db_host }
-      "DB_PORT"                 = { value = tostring(var.db_port) }
-      "DB_USERNAME"             = { value = "${each.key}_svc" }
-      "DB_PASSWORD"             = { value = var.db_password }
-      "DB_NAME"                 = { value = each.value.db_name }
-      (each.value.db_name_env)  = { value = each.value.db_name }
-      "DB_TYPE"                 = { value = "mysql" }
-      "DB_SSL"                  = { value = "true" }
-      "JWT_SECRET"              = { value = var.jwt_secret }
-      "INTERNAL_SERVICE_SECRET" = { value = var.internal_service_secret }
-    },
-    { for k, v in each.value.extra_env_vars : k => { value = v } }
-  )
-}
-
-# Tier 2: Composite Private Services (call Tier 1 services over Render private network)
-resource "render_private_service" "composite" {
-  for_each = var.composite_services
-
-  name                       = "${var.environment}-${each.key}-service"
-  plan                       = var.render_plan
-  region                     = var.render_region
-  num_instances              = var.enable_autoscaling ? null : var.num_instances
-  max_shutdown_delay_seconds = 30
-  autoscaling                = local.autoscaling_config
-
-  runtime_source = {
-    image = {
-      image_url              = "${var.container_registry_base}/${each.key}-service"
-      tag                    = var.image_tag
-      registry_credential_id = var.registry_credential_id
-    }
+  core_urls = local.is_private ? {
+    for k, svc in var.core_services :
+    k => "http://${render_private_service.core[k].name}:${svc.port}"
+    } : {
+    for k, svc in var.core_services :
+    k => render_web_service.core_public[k].url
   }
 
-  env_vars = merge(
-    {
-      "NODE_ENV"                = { value = "production" }
-      "PORT"                    = { value = tostring(each.value.port) }
-      (each.value.port_env)     = { value = tostring(each.value.port) }
-      "DB_HOST"                 = { value = var.db_host }
-      "DB_PORT"                 = { value = tostring(var.db_port) }
-      "DB_USERNAME"             = { value = "${each.key}_svc" }
-      "DB_PASSWORD"             = { value = var.db_password }
-      "DB_NAME"                 = { value = each.value.db_name }
-      (each.value.db_name_env)  = { value = each.value.db_name }
-      "DB_TYPE"                 = { value = "mysql" }
-      "DB_SSL"                  = { value = "true" }
-      "JWT_SECRET"              = { value = var.jwt_secret }
-      "INTERNAL_SERVICE_SECRET" = { value = var.internal_service_secret }
-    },
-    {
-      for env_name, target_key in each.value.upstream_core_services :
-      env_name => {
-        value = "http://${render_private_service.core[target_key].name}:${var.core_services[target_key].port}"
-      }
-    },
-    { for k, v in each.value.extra_env_vars : k => { value = v } }
-  )
-}
+  composite_env_vars = {
+    for k, svc in var.composite_services : k => merge(
+      {
+        "NODE_ENV"                = { value = "production" }
+        "PORT"                    = { value = tostring(svc.port) }
+        (svc.port_env)            = { value = tostring(svc.port) }
+        "DB_HOST"                 = { value = var.db_host }
+        "DB_PORT"                 = { value = tostring(var.db_port) }
+        "DB_USERNAME"             = { value = "${k}_svc" }
+        "DB_PASSWORD"             = { value = var.db_password }
+        "DB_NAME"                 = { value = svc.db_name }
+        (svc.db_name_env)         = { value = svc.db_name }
+        "DB_TYPE"                 = { value = "mysql" }
+        "DB_SSL"                  = { value = "true" }
+        "JWT_SECRET"              = { value = var.jwt_secret }
+        "INTERNAL_SERVICE_SECRET" = { value = var.internal_service_secret }
+      },
+      {
+        for env_name, target_key in svc.upstream_core_services :
+        env_name => { value = local.core_urls[target_key] }
+      },
+      { for ek, ev in svc.extra_env_vars : ek => { value = ev } }
+    )
+  }
 
-locals {
+  composite_urls = local.is_private ? {
+    for k, svc in var.composite_services :
+    k => "http://${render_private_service.composite[k].name}:${svc.port}"
+    } : {
+    for k, svc in var.composite_services :
+    k => render_web_service.composite_public[k].url
+  }
+
   all_upstream_env_vars = merge(
     {
       for k, svc in var.core_services :
-      svc.gateway_url_env => {
-        value = "http://${render_private_service.core[k].name}:${svc.port}"
-      }
+      svc.gateway_url_env => { value = local.core_urls[k] }
     },
     {
       for k, svc in var.composite_services :
-      svc.gateway_url_env => {
-        value = "http://${render_private_service.composite[k].name}:${svc.port}"
-      }
+      svc.gateway_url_env => { value = local.composite_urls[k] }
     }
   )
 }
 
-# Tier 3: Public API Gateway (single public entrypoint behind Render Managed LB + HTTPS)
+# ------------------------------------------------------------------------------
+# Tier 1: Core Microservices (Private Services on paid plans; Web Services on free plan)
+# ------------------------------------------------------------------------------
+resource "render_private_service" "core" {
+  for_each = local.is_private ? var.core_services : {}
+
+  name                       = "${var.environment}-${each.key}-service"
+  plan                       = var.render_plan
+  region                     = var.render_region
+  num_instances              = local.effective_num_instances
+  max_shutdown_delay_seconds = local.effective_shutdown
+  autoscaling                = local.autoscaling_config
+
+  runtime_source = {
+    image = {
+      image_url              = "${var.container_registry_base}/${each.key}-service"
+      tag                    = var.image_tag
+      registry_credential_id = var.registry_credential_id
+    }
+  }
+
+  env_vars = local.core_env_vars[each.key]
+}
+
+resource "render_web_service" "core_public" {
+  for_each = local.is_private ? {} : var.core_services
+
+  name                       = "${var.environment}-${each.key}-service"
+  plan                       = var.render_plan
+  region                     = var.render_region
+  health_check_path          = "/health"
+  num_instances              = local.effective_num_instances
+  max_shutdown_delay_seconds = local.effective_shutdown
+
+  runtime_source = {
+    image = {
+      image_url              = "${var.container_registry_base}/${each.key}-service"
+      tag                    = var.image_tag
+      registry_credential_id = var.registry_credential_id
+    }
+  }
+
+  env_vars = local.core_env_vars[each.key]
+}
+
+# ------------------------------------------------------------------------------
+# Tier 2: Composite Microservices (call Tier 1 services)
+# ------------------------------------------------------------------------------
+resource "render_private_service" "composite" {
+  for_each = local.is_private ? var.composite_services : {}
+
+  name                       = "${var.environment}-${each.key}-service"
+  plan                       = var.render_plan
+  region                     = var.render_region
+  num_instances              = local.effective_num_instances
+  max_shutdown_delay_seconds = local.effective_shutdown
+  autoscaling                = local.autoscaling_config
+
+  runtime_source = {
+    image = {
+      image_url              = "${var.container_registry_base}/${each.key}-service"
+      tag                    = var.image_tag
+      registry_credential_id = var.registry_credential_id
+    }
+  }
+
+  env_vars = local.composite_env_vars[each.key]
+}
+
+resource "render_web_service" "composite_public" {
+  for_each = local.is_private ? {} : var.composite_services
+
+  name                       = "${var.environment}-${each.key}-service"
+  plan                       = var.render_plan
+  region                     = var.render_region
+  health_check_path          = "/health"
+  num_instances              = local.effective_num_instances
+  max_shutdown_delay_seconds = local.effective_shutdown
+
+  runtime_source = {
+    image = {
+      image_url              = "${var.container_registry_base}/${each.key}-service"
+      tag                    = var.image_tag
+      registry_credential_id = var.registry_credential_id
+    }
+  }
+
+  env_vars = local.composite_env_vars[each.key]
+}
+
+# ------------------------------------------------------------------------------
+# Tier 3: Public API Gateway (Render Managed Load Balancer + HTTPS)
+# ------------------------------------------------------------------------------
 resource "render_web_service" "gateway" {
   name                       = "${var.environment}-${var.gateway_name}"
   plan                       = var.render_plan
   region                     = var.render_region
   health_check_path          = var.gateway_health_check_path
-  num_instances              = var.enable_autoscaling ? null : var.num_instances
-  max_shutdown_delay_seconds = 30
+  num_instances              = local.effective_num_instances
+  max_shutdown_delay_seconds = local.effective_shutdown
   autoscaling                = local.autoscaling_config
   custom_domains             = local.gateway_custom_domains
 
@@ -162,5 +232,8 @@ resource "render_web_service" "gateway" {
     },
     local.all_upstream_env_vars
   )
-}
 
+  lifecycle {
+    ignore_changes = [maintenance_mode]
+  }
+}

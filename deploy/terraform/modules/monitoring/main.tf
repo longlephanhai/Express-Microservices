@@ -23,13 +23,13 @@ resource "aws_sns_topic_subscription" "email" {
 
 resource "aws_sns_topic" "alerts_us_east_1" {
   provider = aws.us_east_1
-  count    = var.route53_health_check_id != "" ? 1 : 0
+  count    = var.enable_route53_alarm ? 1 : 0
   name     = "${var.project_name}-${var.environment}-route53-alerts"
 }
 
 resource "aws_sns_topic_subscription" "email_us_east_1" {
   provider  = aws.us_east_1
-  count     = var.route53_health_check_id != "" && var.alert_email != "" ? 1 : 0
+  count     = var.enable_route53_alarm && var.alert_email != "" ? 1 : 0
   topic_arn = aws_sns_topic.alerts_us_east_1[0].arn
   protocol  = "email"
   endpoint  = var.alert_email
@@ -89,7 +89,7 @@ resource "aws_cloudwatch_metric_alarm" "rds_connections_high" {
 
 resource "aws_cloudwatch_metric_alarm" "api_gateway_down" {
   provider            = aws.us_east_1
-  count               = var.route53_health_check_id != "" ? 1 : 0
+  count               = var.enable_route53_alarm ? 1 : 0
   alarm_name          = "${var.project_name}-${var.environment}-api-gateway-down"
   comparison_operator = "LessThanThreshold"
   evaluation_periods  = 1

@@ -13,14 +13,14 @@ db_skip_final_snapshot     = false
 # Replace with Render Singapore Static Outbound IPs
 allowed_cidr_blocks = ["1.2.3.4/32"]
 
-# Render (HA + Autoscaling)
+# Render ("free" = 7 Web Services miễn phí; "starter"+ = 6 Private Services + 1 Gateway)
 enable_render            = true
 render_region            = "singapore"
-render_plan              = "standard"
+render_plan              = "free"
 container_registry_base  = "ghcr.io/your-github-user/express-microservices"
 image_tag                = "master"
-num_instances            = 2
-enable_autoscaling       = true
+num_instances            = 1
+enable_autoscaling       = false
 autoscale_min_instances  = 2
 autoscale_max_instances  = 5
 autoscale_cpu_percent    = 70

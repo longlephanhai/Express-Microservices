@@ -26,7 +26,7 @@ variable "db_password" {
 
 variable "db_instance_class" {
   type    = string
-  default = "db.t3.small"
+  default = "db.t3.micro"
 }
 
 variable "db_multi_az" {
@@ -78,7 +78,7 @@ variable "render_region" {
 
 variable "render_plan" {
   type    = string
-  default = "standard"
+  default = "free"
 }
 
 variable "container_registry_base" {
@@ -97,12 +97,12 @@ variable "registry_credential_id" {
 
 variable "num_instances" {
   type    = number
-  default = 2
+  default = 1
 }
 
 variable "enable_autoscaling" {
   type    = bool
-  default = true
+  default = false
 }
 
 variable "autoscale_min_instances" {
@@ -175,6 +175,16 @@ variable "vercel_root_ip" {
 variable "vercel_cname" {
   type    = string
   default = "cname.vercel-dns.com"
+}
+
+variable "vercel_www_cname" {
+  type    = string
+  default = null
+}
+
+variable "vercel_admin_cname" {
+  type    = string
+  default = null
 }
 
 # Monitoring

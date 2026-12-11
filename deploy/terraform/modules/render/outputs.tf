@@ -4,10 +4,6 @@ output "api_gateway_url" {
 }
 
 output "private_service_names" {
-  description = "Internal Render Private Service hostnames"
-  value = merge(
-    { for k, svc in render_private_service.core : k => svc.name },
-    { for k, svc in render_private_service.composite : k => svc.name }
-  )
+  description = "Internal service endpoints (private hostname on paid plans or public URL on free plan)"
+  value       = merge(local.core_urls, local.composite_urls)
 }
-

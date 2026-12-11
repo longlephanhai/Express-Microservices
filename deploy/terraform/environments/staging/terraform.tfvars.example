@@ -12,7 +12,7 @@ allowed_cidr_blocks = ["1.2.3.4/32"]
 # Render
 enable_render           = true
 render_region           = "singapore"
-render_plan             = "starter"
+render_plan             = "free"
 container_registry_base = "ghcr.io/your-github-user/express-microservices"
 image_tag               = "dev"
 

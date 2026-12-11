@@ -9,7 +9,13 @@ variable "render_region" {
 
 variable "render_plan" {
   type    = string
-  default = "starter"
+  default = "free"
+}
+
+variable "use_private_services" {
+  description = "Optional override: true for Private Services (starter+), false for Web Services (free)"
+  type        = bool
+  default     = null
 }
 
 variable "container_registry_base" {

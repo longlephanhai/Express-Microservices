@@ -15,6 +15,11 @@ variable "rds_connections_threshold" {
   default = 50
 }
 
+variable "enable_route53_alarm" {
+  type    = bool
+  default = false
+}
+
 variable "route53_health_check_id" {
   type    = string
   default = ""
